@@ -1,0 +1,55 @@
+name: CDC Scanner — Scan All Groups
+
+on:
+  workflow_dispatch:
+    inputs:
+      period:
+        description: 'ช่วงข้อมูล (1y / 2y / 5y)'
+        required: false
+        default: '2y'
+        type: choice
+        options: ['6mo', '1y', '2y', '5y']
+      days:
+        description: 'Max signal age (วัน)'
+        required: false
+        default: '7'
+
+permissions:
+  contents: write
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install flask yfinance pandas numpy lxml
+
+      - name: Scan Thai SET
+        run: python cdc_web.py --scan-only thai ${{ github.event.inputs.period || '2y' }} ${{ github.event.inputs.days || '7' }}
+
+      - name: Scan US S&P 500
+        run: python cdc_web.py --scan-only us ${{ github.event.inputs.period || '2y' }} ${{ github.event.inputs.days || '7' }}
+
+      - name: Scan Crypto
+        run: python cdc_web.py --scan-only crypto ${{ github.event.inputs.period || '2y' }} ${{ github.event.inputs.days || '7' }}
+
+      - name: Scan ETF
+        run: python cdc_web.py --scan-only etf ${{ github.event.inputs.period || '2y' }} ${{ github.event.inputs.days || '7' }}
+
+      - name: Commit cache files
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add cdc_cache_*.json
+          git diff --cached --quiet || git commit -m "chore: update scan cache $(date -u '+%Y-%m-%d %H:%M UTC')"
+          git push

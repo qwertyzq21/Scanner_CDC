@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.env
+
+# Portfolio & Watchlist (ข้อมูลส่วนตัว — ไม่ upload)
+portfolio.json
+watchlist.json
+
+# Cache files (Actions จะ commit อัตโนมัติ)
+# cdc_cache_*.json  <-- เอา comment ออกถ้าไม่ต้องการ commit cache
+
+# OS
+.DS_Store
+Thumbs.db
