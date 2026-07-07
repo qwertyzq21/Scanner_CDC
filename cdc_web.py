@@ -293,7 +293,8 @@ def _classify(c, f, s):
 def _analyze(ticker, period):
     """Fetch price data once and compute signals for ALL methods simultaneously."""
     try:
-        import yfinance as yf, logging, contextlib, io
+        import yfinance as yf, logging, contextlib, io, socket
+        socket.setdefaulttimeout(20)          # hard cap on all socket ops
         logging.getLogger("yfinance").setLevel(logging.CRITICAL)
         logging.getLogger("urllib3").setLevel(logging.CRITICAL)
         with contextlib.redirect_stderr(io.StringIO()):
@@ -428,14 +429,18 @@ def _auto_scan_all(period="2y", days=3):
         results, done = [], 0
         with ThreadPoolExecutor(max_workers=10) as pool:
             futures = {pool.submit(_analyze, t, period): t for t in tickers}
-            for fut in as_completed(futures):
-                done += 1
-                try:
-                    r = fut.result(timeout=25)
-                except Exception:
-                    r = None
-                if r: results.append(r)
-                grp["progress"] = round(done / total * 100)
+            try:
+                for fut in as_completed(futures, timeout=600):
+                    done += 1
+                    try:
+                        r = fut.result()
+                    except Exception:
+                        r = None
+                    if r: results.append(r)
+                    grp["progress"] = round(done / total * 100)
+            except Exception:
+                print(f"  [startup] {grp['name']} — timeout, {done}/{total} done")
+                grp["progress"] = 100
         zone_rank = {z: i for i, z in enumerate(ZONE_ORDER)}
         results.sort(key=lambda r: (zone_rank.get(r["zone"], 99), r["signal_age"] or 999))
         save_cache({
@@ -457,13 +462,16 @@ def _rescan_all_groups(period="2y", days=3):
         total, results, done = len(tickers), [], 0
         with ThreadPoolExecutor(max_workers=10) as pool:
             futures = {pool.submit(_analyze, t, period): t for t in tickers}
-            for fut in as_completed(futures):
-                done += 1
-                try:
-                    r = fut.result(timeout=25)
-                except Exception:
-                    r = None
-                if r: results.append(r)
+            try:
+                for fut in as_completed(futures, timeout=600):
+                    done += 1
+                    try:
+                        r = fut.result()
+                    except Exception:
+                        r = None
+                    if r: results.append(r)
+            except Exception:
+                print(f"  [auto-rescan] {key} — timeout, {done}/{total} done")
         zone_rank = {z: i for i, z in enumerate(ZONE_ORDER)}
         results.sort(key=lambda r: (zone_rank.get(r["zone"], 99), r["signal_age"] or 999))
         save_cache({
@@ -496,15 +504,20 @@ def _run_scan(scan_id, tickers, period, max_age, group="custom"):
     results, done, total = [], 0, len(tickers)
     with ThreadPoolExecutor(max_workers=10) as pool:
         futures = {pool.submit(_analyze, t, period): t for t in tickers}
-        for fut in as_completed(futures):
-            done += 1
-            try:
-                r = fut.result(timeout=25)
-            except Exception:
-                r = None
-            if r: results.append(r)
-            state["progress"] = round(done / total * 100)
-            state["scanned"]  = done
+        try:
+            for fut in as_completed(futures, timeout=600):
+                done += 1
+                try:
+                    r = fut.result()
+                except Exception:
+                    r = None
+                if r: results.append(r)
+                state["progress"] = round(done / total * 100)
+                state["scanned"]  = done
+        except Exception:
+            print(f"  [scan] timeout — {done}/{total} done, finishing early")
+            state["progress"] = 100
+            state["scanned"]  = total
     zone_rank = {z: i for i, z in enumerate(ZONE_ORDER)}
     results.sort(key=lambda r: (zone_rank.get(r["zone"], 99), r["signal_age"] or 999))
     state["results"] = results
@@ -600,11 +613,15 @@ main{padding:26px;background:var(--bg);min-height:calc(100vh - 56px)}
 .res-meta{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted);font-family:var(--mono)}
 .live-dot{width:6px;height:6px;border-radius:50%;background:var(--buy);box-shadow:0 0 5px var(--buy);flex-shrink:0}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:22px}
-.stat{background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:15px 17px;border-left:3px solid transparent}
+.stat{background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:16px 20px;border-left:3px solid transparent;position:relative;overflow:hidden}
 .stat.tot{border-left-color:var(--accent)}.stat.fre{border-left-color:#fbbf24}.stat.buy{border-left-color:var(--buy)}.stat.sel{border-left-color:var(--sell)}
+.stat-ico{font-size:17px;margin-bottom:7px;line-height:1}
 .stat-n{font-size:28px;font-weight:800;line-height:1;font-family:var(--mono);margin-bottom:3px}
 .stat.tot .stat-n{color:var(--accent)}.stat.fre .stat-n{color:#fbbf24}.stat.buy .stat-n{color:var(--buy)}.stat.sel .stat-n{color:var(--sell)}
 .stat-l{font-size:11px;color:var(--muted)}
+.stat-delta{font-size:10px;margin-top:5px;padding:2px 7px;border-radius:99px;display:inline-flex;align-items:center;gap:3px;font-weight:600}
+.stat.buy .stat-delta{background:var(--buy-dim);color:var(--buy)}.stat.sel .stat-delta{background:var(--sell-dim);color:var(--sell)}
+.stat.fre .stat-delta{background:rgba(251,191,36,.1);color:#fbbf24}.stat.tot .stat-delta{background:var(--glow);color:var(--accent2)}
 .zone-filter{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:18px}
 .zf-btn{display:flex;align-items:center;gap:4px;padding:4px 10px;border-radius:99px;border:1px solid var(--border);background:var(--bg3);cursor:pointer;transition:.15s;font-size:11px;font-weight:600;color:var(--text2)}
 .zf-btn:hover{border-color:var(--border2);color:var(--text)}
@@ -630,13 +647,13 @@ td{padding:10px 13px;vertical-align:middle}
 .ava{width:30px;height:30px;border-radius:7px;background:var(--bg4);border:1px solid var(--border2);display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:800;color:var(--text2);font-family:var(--mono);flex-shrink:0}
 .tsym{font-size:13px;font-weight:700;font-family:var(--mono)}
 .texch{font-size:10px;color:var(--muted);margin-top:1px}
-.zbadge{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:5px;font-size:11px;font-weight:600;white-space:nowrap}
+.zbadge{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:6px;font-size:11px;font-weight:600;white-space:nowrap;letter-spacing:.1px}
 .sig-badge{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:6px;font-size:12px;font-weight:700;font-family:var(--mono)}
 .sig-b{background:var(--buy-dim);color:var(--buy);border:1px solid rgba(34,217,160,.2)}
 .sig-s{background:var(--sell-dim);color:var(--sell);border:1px solid rgba(240,0,92,.2)}
 .sig-n{background:var(--bg4);color:var(--muted);border:1px solid var(--border)}
-.age{font-size:9px;padding:1px 5px;border-radius:3px;font-family:var(--mono);font-weight:700;margin-left:3px}
-.age0,.age1{background:rgba(34,217,160,.12);color:var(--buy)}.age2,.age3{background:rgba(251,191,36,.12);color:#fbbf24}.age4{background:rgba(249,115,22,.12);color:#f97316}
+.age-pill{font-size:10px;padding:2px 6px;border-radius:99px;font-family:var(--mono);font-weight:600;margin-left:4px;letter-spacing:0}
+.age-fresh{background:rgba(34,217,160,.15);color:var(--buy)}.age-ok{background:rgba(251,191,36,.15);color:#fbbf24}.age-old{background:rgba(249,115,22,.15);color:#f97316}
 .pcell{font-family:var(--mono);font-size:13px;font-weight:600}
 .spcell{font-family:var(--mono);font-size:12px;color:var(--text2)}
 .spark{overflow:visible}
@@ -858,7 +875,7 @@ const S = {
   ts:null, fromCache:false, activeZone:'all',
   sortCol:'zone', sortDir:'asc',
   currency:'USD', fxRate:35, portfolioDrill:null,
-  expandedTicker:null, infoCache:{}, watchlisted:new Set(),
+  expandedTicker:null, infoCache:{}, watchlisted:new Set(), prevBuys:null, prevSells:null, prevFresh:null,
   portChart:null,
 };
 
@@ -885,16 +902,19 @@ function spark(closes,w=78,h=34){
 
 function zbadge(z){
   if(!z) return '<span style="color:var(--muted)">—</span>';
-  const c=ZC[z]||'#4a6275',bg=ZB[z]||'rgba(74,98,117,.1)';
-  return `<span class="zbadge" style="color:${c};background:${bg};border:1px solid ${c}30">◆ ${z}</span>`;
+  const c=ZC[z]||'#4a6275';
+  return `<span class="zbadge" style="color:${c};border:0.5px solid ${c}40;background:${c}0d"><span style="width:6px;height:6px;border-radius:50%;background:${c};display:inline-block;flex-shrink:0"></span>${z}</span>`;
 }
 
 function sigbadge(a,age){
   if(!a) return '<span class="sig-badge sig-n">—</span>';
   const cls=a==='BUY'?'sig-b':'sig-s';
-  const arr=a==='BUY'?'▲':'▼';
+  const arr=a==='BUY'?'↑':'↓';
   let ageHtml='';
-  if(age!=null){const ac=age<=1?'age0':age<=3?'age2':'age4';ageHtml=`<span class="age ${ac}">${age}d</span>`;}
+  if(age!=null){
+    const ageCls=age<=1?'age-fresh':age<=3?'age-ok':'age-old';
+    ageHtml=`<span class="age-pill ${ageCls}">${age}d</span>`;
+  }
   return `<span class="sig-badge ${cls}">${arr} ${a}${ageHtml}</span>`;
 }
 
@@ -918,7 +938,7 @@ function setGroup(g){
   document.querySelectorAll('.g-btn')[idx]?.classList.add('on');
   // Load cache for this group
   api('/api/cache?group='+g).then(d=>{
-    if(d.exists&&d.results){S.results=d.results;S.ts=d.timestamp;S.fromCache=true;}
+    if(d.exists&&d.results){S.prevBuys=S.results.length?S.results.filter(r=>getSig(r,S.method).last_action==='BUY').length:null;S.prevSells=S.results.length?S.results.filter(r=>getSig(r,S.method).last_action==='SELL').length:null;S.prevFresh=S.results.length?S.results.filter(r=>{const s=getSig(r,S.method);return s.signal_age!=null&&s.signal_age<=3;}).length:null;S.results=d.results;S.ts=d.timestamp;S.fromCache=true;}
     else{S.results=[];S.ts=null;S.fromCache=false;}
     renderScanner();
   }).catch(()=>{});
@@ -1187,10 +1207,10 @@ function renderScanner(){
       <div class="res-meta">${S.fromCache?`<span class="live-dot" style="background:#fbbf24;box-shadow:0 0 5px #fbbf24"></span><span>Cached</span>`:`<span class="live-dot"></span><span>Live</span>`} <span>${tsStr}</span> <span>· ${S.results.length} stocks · ${METHODS[m]?.label||m}</span></div>
     </div>
     <div class="stats">
-      <div class="stat tot"><div class="stat-n">${S.results.length}</div><div class="stat-l">Total Scanned</div></div>
-      <div class="stat fre"><div class="stat-n">${allFresh.length}</div><div class="stat-l">Fresh (≤3d)</div></div>
-      <div class="stat buy"><div class="stat-n">${allBuys.length}</div><div class="stat-l">BUY Signals</div></div>
-      <div class="stat sel"><div class="stat-n">${allSells.length}</div><div class="stat-l">SELL Signals</div></div>
+      <div class="stat tot"><div class="stat-ico">📡</div><div class="stat-n">${S.results.length}</div><div class="stat-l">Total Scanned</div></div>
+      <div class="stat fre"><div class="stat-ico">⚡</div><div class="stat-n">${allFresh.length}</div><div class="stat-l">Fresh (≤3d)</div>${S.prevFresh!=null?`<div class="stat-delta">${allFresh.length>=S.prevFresh?'▲':'▼'} ${Math.abs(allFresh.length-(S.prevFresh||0))} vs รอบก่อน</div>`:''}</div>
+      <div class="stat buy"><div class="stat-ico">📈</div><div class="stat-n">${allBuys.length}</div><div class="stat-l">BUY Signals</div>${S.prevBuys!=null?`<div class="stat-delta">${allBuys.length>=S.prevBuys?'▲':'▼'} ${Math.abs(allBuys.length-(S.prevBuys||0))} vs รอบก่อน</div>`:''}</div>
+      <div class="stat sel"><div class="stat-ico">📉</div><div class="stat-n">${allSells.length}</div><div class="stat-l">SELL Signals</div>${S.prevSells!=null?`<div class="stat-delta">${allSells.length>=S.prevSells?'▲':'▼'} ${Math.abs(allSells.length-(S.prevSells||0))} vs รอบก่อน</div>`:''}</div>
     </div>
     <div class="zone-filter">${zfHtml}</div>
     ${buildTable(buys,'buy','BUY Signals')}
